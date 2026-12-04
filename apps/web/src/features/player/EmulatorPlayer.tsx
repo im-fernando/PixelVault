@@ -1,15 +1,6 @@
 import { useFiltroDeImagem } from './FiltroDeImagem.js';
 import { Ps1Setup } from './Ps1Setup.js';
-import { Play } from 'lucide-react';
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type CSSProperties,
-  type ReactNode,
-} from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { SystemId } from '@pixelvault/contracts';
 import { type EmulatorRegistry, type RomSource } from '@pixelvault/emulator-runtime';
 import { PROPORCOES, RESOLUCAO_NATIVA, type ProporcaoDeTela } from './aspect-ratio.js';
@@ -26,9 +17,14 @@ import { useEmulator } from './use-emulator.js';
 import { useSaves } from './use-saves.js';
 import type { SaveMetadata, SaveStorage } from './storage/index.js';
 import { useFullscreen } from './use-fullscreen.js';
-import { matizDoTitulo } from '../../ui/Arte.js';
+import { useHudVisivel } from './use-hud-visivel.js';
+import { useAvisoTemporario } from './use-aviso-temporario.js';
+import { ChipsDoPlayer } from './ChipsDoPlayer.js';
+import { PalcoComLuz } from './PalcoComLuz.js';
+import { SobreposicaoDeEstado } from './SobreposicaoDeEstado.js';
 import { BotaoPilula } from '../../ui/Botao.js';
-import { ConsoleGameOverlay, type ModoConsoleDoPlayer } from '../console/ConsoleGameOverlay.js';
+import { ConsoleGameOverlay } from '../console/ConsoleGameOverlay.js';
+import type { ModoConsoleDoPlayer } from '../console/props-do-overlay.js';
 import { useConsoleGameMenu } from '../console/use-console-game-menu.js';
 import './player.css';
 
@@ -76,10 +72,6 @@ export interface PropsDoPlayer {
    */
   readonly romIdParaHeartbeat?: string | undefined;
 }
-
-/** Tempo sem mexer o mouse até o HUD sair da frente do jogo. */
-const MILISSEGUNDOS_ATE_ESCONDER_O_HUD = 2500;
-const MILISSEGUNDOS_DO_AVISO = 4000;
 
 /**
  * O único lugar do `apps/web` que conhece o ciclo de vida do emulador.
@@ -153,8 +145,7 @@ function PlayerPronto({
   const { filtro, trocar: trocarFiltro } = useFiltroDeImagem(systemId);
 
   const [focado, setFocado] = useState(false);
-  const [hudVisivel, setHudVisivel] = useState(true);
-  const [aviso, setAviso] = useState<string | null>(null);
+  const [aviso, setAviso] = useAvisoTemporario();
   const [volume, setVolume] = useState(0.8);
   const [consoleOcupado, setConsoleOcupado] = useState(false);
   const menuConsole = useConsoleGameMenu({
@@ -175,6 +166,7 @@ function PlayerPronto({
 
   const rodando = status === 'running';
   const teclado = rodando && emulador.abaVisivel && focado && !menuConsole.aberto;
+  const hudVisivel = useHudVisivel(palcoRef, rodando);
 
   const diagnostico = useDiagnostico({
     status,
@@ -237,44 +229,6 @@ function PlayerPronto({
   useEffect(() => {
     comandos.definirVolume(volume);
   }, [comandos, volume]);
-
-  // O HUD sai da frente enquanto o jogo anda e volta ao primeiro movimento do
-  // mouse. Só enquanto anda: com o jogo parado, sumir seria esconder a saída.
-  useEffect(() => {
-    if (!rodando) {
-      setHudVisivel(true);
-      return;
-    }
-    const palco = palcoRef.current;
-    if (palco === null) return;
-
-    let temporizador = window.setTimeout(
-      () => setHudVisivel(false),
-      MILISSEGUNDOS_ATE_ESCONDER_O_HUD,
-    );
-    const acordar = (): void => {
-      setHudVisivel(true);
-      window.clearTimeout(temporizador);
-      temporizador = window.setTimeout(
-        () => setHudVisivel(false),
-        MILISSEGUNDOS_ATE_ESCONDER_O_HUD,
-      );
-    };
-
-    palco.addEventListener('mousemove', acordar);
-    palco.addEventListener('touchstart', acordar);
-    return () => {
-      window.clearTimeout(temporizador);
-      palco.removeEventListener('mousemove', acordar);
-      palco.removeEventListener('touchstart', acordar);
-    };
-  }, [rodando]);
-
-  useEffect(() => {
-    if (aviso === null) return;
-    const temporizador = window.setTimeout(() => setAviso(null), MILISSEGUNDOS_DO_AVISO);
-    return () => window.clearTimeout(temporizador);
-  }, [aviso]);
 
   // Foco uma vez por partida: dar foco a cada mudança de status roubaria o
   // teclado de quem está navegando pelo HUD com Tab.
@@ -449,37 +403,14 @@ function PlayerPronto({
 
       {!modoConsole && (
         <>
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="pv-chip">
-              Estado <b>{ROTULO_DO_STATUS[status]}</b>
-            </span>
-            {emulador.coreVersion !== null && (
-              <span className="pv-chip">
-                core <b className="leitura">{emulador.coreVersion}</b>
-              </span>
-            )}
-            {emulador.fps !== null && (
-              <span className="pv-chip">
-                <b className="leitura">{emulador.fps}</b> fps
-              </span>
-            )}
-            {emulador.ultimaGravacaoDeSram !== null && (
-              <span className="pv-chip">
-                SRAM gravada às{' '}
-                <b className="leitura">
-                  {new Date(emulador.ultimaGravacaoDeSram).toLocaleTimeString('pt-BR')}
-                </b>
-              </span>
-            )}
-            {saves.driver !== null && (
-              <span className="pv-chip">
-                save <b className="leitura">{saves.driver}</b>
-              </span>
-            )}
-            {!emulador.abaVisivel && (
-              <span className="pv-chip pv-chip--alerta">aba oculta — emulação pausada</span>
-            )}
-          </div>
+          <ChipsDoPlayer
+            status={status}
+            coreVersion={emulador.coreVersion}
+            fps={emulador.fps}
+            ultimaGravacaoDeSram={emulador.ultimaGravacaoDeSram}
+            driverDeSave={saves.driver}
+            abaVisivel={emulador.abaVisivel}
+          />
 
           {capabilities.saveState && romId !== undefined && (
             <GaleriaDeSlots
@@ -510,122 +441,6 @@ function PlayerPronto({
           />
         </>
       )}
-    </div>
-  );
-}
-
-const ROTULO_DO_STATUS: Record<string, string> = {
-  idle: 'carregando core',
-  mounted: 'core pronto',
-  loading: 'carregando ROM',
-  ready: 'pronto',
-  running: 'rodando',
-  paused: 'pausado',
-  destroyed: 'encerrado',
-};
-
-interface PropsDaSobreposicao {
-  readonly status: string;
-  readonly erroCode: string | null;
-  readonly erroMensagem: string | null;
-  readonly pausadoPelaAba: boolean;
-  readonly aoJogar: () => void;
-  readonly aoTentarDeNovo: () => void;
-}
-
-/**
- * Os estados explícitos do contrato virando tela.
- *
- * Lê `status`, e não a sequência de eventos que passou: quem monta a tela
- * depois de um `resume` precisa ver o mesmo que quem estava aqui desde o
- * começo.
- */
-function SobreposicaoDeEstado({
-  status,
-  erroCode,
-  erroMensagem,
-  pausadoPelaAba,
-  aoJogar,
-  aoTentarDeNovo,
-}: PropsDaSobreposicao) {
-  if (erroCode !== null) {
-    return (
-      <Cobertura>
-        <p className="leitura text-alert">{erroCode}</p>
-        <p className="max-w-sm text-[13.5px] leading-relaxed text-label-100">{erroMensagem}</p>
-        <BotaoPilula onClick={aoTentarDeNovo}>Tentar de novo</BotaoPilula>
-      </Cobertura>
-    );
-  }
-
-  if (status === 'idle' || status === 'mounted' || status === 'loading') {
-    return (
-      <Cobertura>
-        <div className="pv-carregando" aria-hidden="true">
-          <i />
-        </div>
-        <p className="text-[12.5px] text-ink-500">
-          {status === 'loading' ? 'Carregando a ROM…' : 'Subindo o core…'}
-        </p>
-      </Cobertura>
-    );
-  }
-
-  if (status === 'ready') {
-    return (
-      <Cobertura>
-        <BotaoPilula onClick={aoJogar} atalho="Espaço">
-          <Play size={17} fill="currentColor" /> Jogar
-        </BotaoPilula>
-      </Cobertura>
-    );
-  }
-
-  if (status === 'paused') {
-    return (
-      <Cobertura>
-        <h2 className="titulo-cena text-label-100">Pausado</h2>
-        <p className="max-w-sm text-[12.5px] text-ink-500">
-          {pausadoPelaAba
-            ? 'A aba saiu de vista. O tempo de jogo só conta com a aba visível.'
-            : 'Espaço para voltar ao jogo.'}
-        </p>
-      </Cobertura>
-    );
-  }
-
-  return null;
-}
-
-function Cobertura({ children }: { readonly children: ReactNode }) {
-  return <div className="pv-cobertura">{children}</div>;
-}
-
-/**
- * A luz do título por trás da moldura, só no site. No console o palco é a
- * tela inteira e não existe "atrás"; aqui a moldura flutua sobre a página, e
- * a cor que a prateleira já dá ao jogo (`matizDoTitulo`) é o que a ancora
- * ali — inclusive para o jogo sem capa. O `isolate` prende o z-index
- * negativo da luz dentro deste bloco, para ela não afundar atrás da página.
- */
-function PalcoComLuz({
-  ativo,
-  titulo,
-  children,
-}: {
-  readonly ativo: boolean;
-  readonly titulo: string;
-  readonly children: ReactNode;
-}) {
-  if (!ativo) return children;
-  return (
-    <div className="relative isolate">
-      <div
-        className="pv-player-luz"
-        style={{ '--matiz': matizDoTitulo(titulo) } as CSSProperties}
-        aria-hidden="true"
-      />
-      {children}
     </div>
   );
 }
